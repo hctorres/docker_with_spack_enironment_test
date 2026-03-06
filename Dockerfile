@@ -1,14 +1,13 @@
 FROM ubuntu:latest
 
-RUN apt-get update && apt-get install -y \
-    curl git python3 python3-pip make gcc g++ \
+RUN apt-get update && \
+    apt-get install -y file bzip2 ca-certificates g++ gcc gfortran git gzip lsb-release patch python3 tar unzip xz-utils zstd \
     && rm -rf /var/lib/apt/lists/*
 
-RUN git clone https://github.com/spack/spack.git /opt/spack
 ENV SPACK_ROOT=/opt/spack
-ENV PATH=/opt/spack/bin:$PATH
+RUN git clone --depth=1 https://github.com/spack/spack.git ${SPACK_ROOT}
 
-RUN . /opt/spack/share/spack/setup-env.sh && \
+RUN . ${SPACK_ROOT}/share/spack/setup-env.sh && \
     spack install hdf5 fftw
 
-RUN rm -rf /opt/spack/var/spack/cache
+RUN rm -rf ${SPACK_ROOT}/var/spack/cache
