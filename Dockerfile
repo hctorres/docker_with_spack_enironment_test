@@ -8,6 +8,8 @@ ENV SPACK_ROOT=/opt/spack
 RUN git clone --depth=1 https://github.com/spack/spack.git ${SPACK_ROOT}
 
 RUN . ${SPACK_ROOT}/share/spack/setup-env.sh && \
-    spack install hdf5 fftw
+    spack install zlib
 
 RUN rm -rf ${SPACK_ROOT}/var/spack/cache
+RUN . ${SPACK_ROOT}/share/spack/setup-env.sh && \
+    spack load zlib
