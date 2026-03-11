@@ -1,0 +1,10 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+# Fail if $SPACK_ROOT is not set in the base image
+RUN test -n "$SPACK_ROOT" || (echo "SPACK_ROOT is not set in the base image." && exit 1)
+# Check that spack is installed and available at the expected location
+RUN test -x "${SPACK_ROOT}/bin/spack" || (echo "Spack is not installed or not found at ${SPACK_ROOT}/bin/spack." && exit 1)
+
+RUN . ${SPACK_ROOT}/share/spack/setup-env.sh && spack install zlib
+# ... Or install different things
