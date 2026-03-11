@@ -7,5 +7,9 @@ RUN test -n "$SPACK_ROOT" || (echo "SPACK_ROOT is not set in the base image." &&
 RUN test -x "${SPACK_ROOT}/bin/spack" || (echo "Spack is not installed or not found at ${SPACK_ROOT}/bin/spack." && exit 1)
 
 ARG COMPILER_SPEC=gcc
-RUN . ${SPACK_ROOT}/share/spack/setup-env.sh && spack install $COMPILER_SPEC
-# ... Or install different things
+ENV COMPILER_SPEC=${COMPILER_SPEC}
+RUN \
+	. ${SPACK_ROOT}/share/spack/setup-env.sh && \
+	spack install $COMPILER_SPEC && \
+    spack load $COMPILER_SPEC && \
+    spack compiler find
