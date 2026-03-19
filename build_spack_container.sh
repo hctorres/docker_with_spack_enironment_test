@@ -18,20 +18,22 @@ compiler_package_name="gcc"
 #compiler_package_name="llvm"
 
 if [ -n "$compiler_version" ]; then
-    COMPILER_SPEC="$compiler_package_name@$compiler_version"
+    compiler_spec="$compiler_package_name@$compiler_version"
     spack_compiler_image="${spack_image%%:*}-$compiler_package_name-$compiler_version:latest"
 else
-    COMPILER_SPEC="$compiler_package_name"
+    compiler_spec="$compiler_package_name"
     spack_compiler_image="${spack_image%%:*}-$compiler_package_name:latest"
 fi
-docker build --file Dockerfile.spack_compiler --tag $spack_compiler_image --build-arg BASE_IMAGE=$spack_image --build-arg COMPILER_SPEC=$COMPILER_SPEC . 
+docker build --file Dockerfile.spack_compiler --tag $spack_compiler_image --build-arg BASE_IMAGE=$spack_image --build-arg COMPILER_SPEC=$compiler_spec . 
 
 #################################################################################
 # Install Spack Environment
 #################################################################################
 spack_environment_image="${spack_compiler_image%%:*}-environment:latest"
-MPI_SPEC="openmpi"
-docker build --file Dockerfile.spack_environment --tag $spack_environment_image --build-arg BASE_IMAGE=$spack_compiler_image --build-arg MPI_SPEC=$MPI_SPEC .
+mpi_spec="openmpi"
+environment_name="my_environment"
+#docker build --file Dockerfile.spack_environment --tag $spack_environment_image --build-arg BASE_IMAGE=$spack_compiler_image --build-arg MPI_SPEC=$mpi_spec --build-arg SPACK_ENVIRONMENT_NAME=$environment_name .
+docker build --no-cache --file Dockerfile.spack_environment --tag $spack_environment_image --build-arg BASE_IMAGE=$spack_compiler_image --build-arg MPI_SPEC=$mpi_spec --build-arg SPACK_ENVIRONMENT_NAME=$environment_name .
 
 echo "### Done!"
 echo "Built images:"

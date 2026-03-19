@@ -13,5 +13,10 @@ RUN . ${SPACK_ROOT}/share/spack/setup-env.sh && \
 
 RUN rm -rf ${SPACK_ROOT}/var/spack/cache
 
+# source the spack setup-env script when the container starts, so that spack commands are available in the environment
+#RUN echo ". ${SPACK_ROOT}/share/spack/setup-env.sh" >> /etc/profile.d/spack.sh
+#ENTRYPOINT [ "executable" ]
+
+
 #RUN . ${SPACK_ROOT}/share/spack/setup-env.sh && \
 #    spack load zlib

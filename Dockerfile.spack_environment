@@ -14,4 +14,23 @@ COPY create_spack_environment.sh /create_spack_environment.sh
 RUN chmod +x /create_spack_environment.sh
 ARG MPI_SPEC
 ENV MPI_SPEC=${MPI_SPEC}
+ARG SPACK_ENVIRONMENT_NAME
+ENV SPACK_ENVIRONMENT_NAME=${SPACK_ENVIRONMENT_NAME}
 RUN . ${SPACK_ROOT}/share/spack/setup-env.sh && spack load $COMPILER_SPEC && . /create_spack_environment.sh
+
+
+# Modifications to the environment that are necessary to run
+RUN echo ". ${SPACK_ROOT}/share/spack/setup-env.sh" >> activate.sh
+RUN . ${SPACK_ROOT}/share/spack/setup-env.sh && spack env activate --sh $SPACK_ENVIRONMENT_NAME >> activate.sh
+# Append this line to the end of the activate.sh script to load the compiler when the environment is activated
+RUN echo "spack load $COMPILER_SPEC" >> activate.sh
+
+RUN { \
+      echo '#!/bin/sh' \
+      && echo '.' /activate.sh \
+      && echo 'exec "$@"'; \
+    } > /entrypoint.sh \
+&& chmod a+x /entrypoint.sh
+
+ENTRYPOINT [ "/entrypoint.sh" ]
+CMD [ "/bin/bash" ]
