@@ -10,6 +10,6 @@ ARG COMPILER_SPEC=gcc
 ENV COMPILER_SPEC=${COMPILER_SPEC}
 RUN \
 	. ${SPACK_ROOT}/share/spack/setup-env.sh && \
-	spack install $COMPILER_SPEC && \
+	spack install $COMPILER_SPEC target=x86_64 && \
     spack load $COMPILER_SPEC && \
     spack compiler find

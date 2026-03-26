@@ -40,5 +40,7 @@ spack config add packages:all:prefer:[\"%c=${COMPILER_SPEC}\"]
 spack config add packages:all:prefer:[\"%cxx=${COMPILER_SPEC}\"]
 spack config add packages:all:prefer:[\"%fortran=${COMPILER_SPEC}\"]
 
+spack config add packages:all:target:x86_64
+
 #spack install --fail-fast
 spack install --fail-fast --no-checksum
