@@ -28,7 +28,7 @@ package itself.
 Needs Podman (or Docker with BuildKit) and Python 3.11+.
 
 ```console
-$ ./stack build ubuntu-latest-gcc16-groups   # ~1-2 h the first time (GCC), minutes from the build cache
+$ ./stack build ubuntu-latest-gcc16-groups   # ~1 h the first time (16 cores), minutes from the build cache
 $ ./stack shell ubuntu-latest-gcc16-groups   # this checkout mounted at /workspace
 dev@container:/workspace$ cmake -S app -B build/cmake && cmake --build build/cmake -j && ctest --test-dir build/cmake
 dev@container:/workspace$ spack install      # or let Spack build the package from /workspace
@@ -49,6 +49,25 @@ You run as the unprivileged `dev` user (UID 1000), who owns the Spack
 installation. With rootless Podman your host user is mapped onto `dev`
 (`--userns=keep-id:uid=1000,gid=1000`), so files written to `/workspace` stay
 yours, and `spack install` works without root.
+
+### Adding a package
+
+To try another package in a running container, add it to the `apps` group in
+`/opt/spack-environment/spack.yaml` like the other roots (for example
+`- fmt %gcc@16.1.0`), then:
+
+```console
+dev@container:/workspace$ spack concretize -f && spack install fmt
+```
+
+Installed packages keep their hashes, so only the new package is built. Two
+shortcuts fail in Spack 1.2.2:
+- `spack add` puts the spec outside the groups, so it never reaches
+  `/opt/view`;
+- a plain `spack concretize` fails on this edit, so `-f` is needed.
+
+To keep the package, add it to `package.py` (or to the environment in
+`environments/`) and rebuild the image.
 
 ### VS Code
 

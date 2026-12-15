@@ -157,6 +157,25 @@ separate ways.
       dev container never sees the mirror either: the cache scope is passed
       only in the Containerfiles.
 
+## Extending the environment in a running container
+
+15. **Adding a package to a spec-group environment by hand.**
+    - `spack add` cannot target a group. `-l` names spec lists, so
+      `spack add -l apps fmt` fails ("No list apps exists").
+    - A plain `spack add fmt` appends to the top-level spec list, outside
+      both groups. It concretizes in 6 s with `gcc@16.1.0`, and all 87
+      existing hashes are kept. But `fmt` is not in the view, which covers
+      only `group: apps`.
+    - Adding `fmt %gcc@16.1.0` to the `apps` group in `spack.yaml` makes an
+      incremental `spack concretize` fail: "Spack concretizer internal error"
+      (a `SolverError` raised via `_concretize_single_group` →
+      `_concretize_together`).
+    - `spack concretize -f` works: 22 s, the 87 existing hashes unchanged,
+      `fmt` built in 4 s and linked into the view.
+    - So the developer recipe is: edit the group, `spack concretize -f`,
+      `spack install`. The incremental failure looks like a Spack bug worth
+      reporting upstream.
+
 ## Measurements
 
 16-core workstation (62 GB RAM), Podman 6.2, `--concurrent-packages 4`,
@@ -169,6 +188,6 @@ is in brackets.
 | env layer, first attempt (v2026.06.0 recipes) | failed after 43 min (35 packages, then GCC) | - |
 | env layer, v2026.10.1 recipes: 84 packages from source, 1 from the cache | 60 min 14 s | 2195 MB (+1350 MB) |
 | … of which `gcc@16.1.0` (3-stage bootstrap) | 35 min 31 s | |
-| dev layer (apt: ccache, gdb, less, sudo) | 56 s | 2264 MB (+69 MB) |
+| dev layer (apt: ccache, gdb, less, sudo) | 36–56 s (apt downloads vary) | 2264 MB (+69 MB) |
 | app layer (build `stack-demo`, run its 2 tests) | 7 s | 2218 MB (+23 MB) |
-| env layer again, everything from the warm binary cache | *pending* | |
+| env layer again, `--no-cache`, everything from the warm binary cache: 84 packages relocated, none built | 47 s | 2192 MB |
