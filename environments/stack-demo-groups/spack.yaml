@@ -1,0 +1,46 @@
+# The "ground-up" stack: Spack builds a compiler, then builds everything our
+# package needs with that compiler.
+#
+# The dependency list lives in one place, the stack-demo recipe
+# (spack-repo/spack_repo/stackdemo/packages/stack_demo/package.py). The dev image
+# installs only the dependencies (`spack install --only dependencies`); the
+# developer's checkout, mounted at /workspace, is the package's source.
+spack:
+  specs:
+  # Group 1: the compiler, built by Spack with the distro's compiler.
+  - group: compiler
+    specs:
+    - gcc@16.1.0
+  # Group 2: our package and (through its recipe) everything below it, all
+  # built with the compiler from group 1.
+  - group: apps
+    needs: [compiler]
+    specs:
+    - stack-demo@main %gcc@16.1.0
+    # Build tools the developer runs directly. A view holds only link and run
+    # dependencies, so a build tool has to be a root to appear in /opt/view/bin.
+    - cmake %gcc@16.1.0
+
+  # Build stack-demo from the developer's checkout instead of fetching it.
+  develop:
+    stack-demo:
+      spec: stack-demo@=main
+      path: /workspace
+
+  packages:
+    mpi:
+      require: [openmpi]
+
+  concretizer:
+    unify: true
+    # Without this, packages in `apps` may reuse libraries that the distro
+    # compiler built for `compiler` (e.g. zlib-ng, zstd).
+    compiler_mixing: false
+
+  # One prefix with everything the developer needs (bin/, lib/, include/, ...).
+  # The `compiler` group's own dependencies are left out of it: they are built
+  # with a different compiler, and their names collide with those in `apps`.
+  view:
+    default:
+      root: /opt/views/view
+      group: apps

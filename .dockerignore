@@ -1,0 +1,12 @@
+# Same as .containerignore (Docker reads this name).
+# Keep the build context small. The Containerfiles use containers/, spack-repo/,
+# environments/ and app/ only.
+.git
+.claude
+.devcontainer
+.ccache
+build/
+app/build*/
+**/.spack-env/
+**/spack-build-*
+**/__pycache__/

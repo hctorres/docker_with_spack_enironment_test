@@ -1,0 +1,4 @@
+# Spack bootstraps its solver (clingo) once, at image build time, into a shared
+# location instead of ~/.spack/bootstrap, so every user of the image finds it.
+bootstrap:
+  root: /opt/spack-bootstrap

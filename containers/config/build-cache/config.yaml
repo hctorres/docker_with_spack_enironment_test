@@ -1,0 +1,5 @@
+# A configuration scope used only while images build (`spack -C <this dir>`),
+# with a build cache mounted at /var/cache/spack. Nothing here is in an image.
+config:
+  # Downloaded source archives are kept across image builds.
+  source_cache: /var/cache/spack/sources

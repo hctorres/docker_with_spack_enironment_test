@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""Build, enter and test layered Spack development containers.
+
+    ./stack list
+    ./stack build STACK [--layers spack,env,dev,app] [--pull] [--no-cache] [--dry-run]
+    ./stack shell STACK [--layer dev] [--workspace DIR] [-- COMMAND ...]
+    ./stack test  STACK
+    ./stack lock  STACK
+
+STACK names a stack definition, stacks/<STACK>.toml (or is a path to one). Each
+layer is a plain Containerfile in containers/, built with `podman build` or
+`docker build`; this script only chains the layers and records what it did.
+Every command it runs is printed, so any step can be repeated by hand.
+
+Requires Python 3.11+ (tomllib) and podman or docker; standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent
+STACKS_DIR = REPO / "stacks"
+BUILD_DIR = REPO / "build"
+DEFAULT_IMAGE_REPO = "localhost/spack-stacks"
+LAYERS = ("spack", "compiler", "env", "dev", "app")
+COMPILER_SOURCES = ("none",)  # Phase 2 adds "os" and "spack" (a compiler layer)
+DEV_UID = DEV_GID = 1000  # the images' `dev` account (containers/spack.Containerfile)
+DEFAULT_CONCURRENT_PACKAGES = 4
+
+
+class StackError(Exception):
+    """A user-facing error: printed without a traceback."""
+
+
+# --------------------------------------------------------------------------- stacks
+
+
+@dataclasses.dataclass(frozen=True)
+class Stack:
+    name: str
+    description: str
+    base_image: str
+    spack_ref: str
+    packages_ref: str
+    target: str
+    compiler_source: str
+    env_path: str
+    develop: tuple[str, ...]
+    image_repo: str = DEFAULT_IMAGE_REPO
+
+    def image(self, layer: str) -> str:
+        return f"{self.image_repo}/{self.name}:{layer}"
+
+    @property
+    def layers(self) -> tuple[str, ...]:
+        """The layers of this stack, bottom to top."""
+        return tuple(
+            layer for layer in LAYERS if layer != "compiler" or self.compiler_source != "none"
+        )
+
+    def base_of(self, layer: str) -> str:
+        """The image a layer is built FROM."""
+        if layer == "spack":
+            return self.base_image
+        if layer == "app":
+            return self.image("env")  # the app image does not need the dev tools
+        return self.image(self.layers[self.layers.index(layer) - 1])
+
+    def containerfile(self, layer: str) -> str:
+        if layer == "compiler":
+            return f"containers/compiler-{self.compiler_source}.Containerfile"
+        return f"containers/{layer}.Containerfile"
+
+
+def stack_path(name_or_path: str) -> Path:
+    path = Path(name_or_path)
+    if path.suffix != ".toml":
+        path = STACKS_DIR / f"{name_or_path}.toml"
+    return path
+
+
+def load_stack(name_or_path: str, image_repo: str | None = None) -> Stack:
+    path = stack_path(name_or_path)
+    if not path.is_file():
+        raise StackError(f"no stack definition {path}")
+    with path.open("rb") as f:
+        data = tomllib.load(f)
+
+    def get(key: str, default=None):
+        node = data
+        for part in key.split("."):
+            if not isinstance(node, dict) or part not in node:
+                if default is None:
+                    raise StackError(f"{path.name}: missing '{key}'")
+                return default
+            node = node[part]
+        return node
+
+    stack = Stack(
+        name=get("name"),
+        description=get("description", ""),
+        base_image=get("spack.base_image"),
+        spack_ref=get("spack.ref"),
+        packages_ref=get("spack.packages_ref"),
+        target=get("spack.target", "x86_64"),
+        compiler_source=get("compiler.source"),
+        env_path=get("env.path"),
+        develop=tuple(get("env.develop", [])),
+        image_repo=image_repo or os.environ.get("STACK_IMAGE_REPO") or get("image_repo", DEFAULT_IMAGE_REPO),
+    )
+    if stack.compiler_source not in COMPILER_SOURCES:
+        raise StackError(
+            f"{path.name}: compiler.source = '{stack.compiler_source}' is not supported yet "
+            f"(supported: {', '.join(COMPILER_SOURCES)})"
+        )
+    if not stack.develop:
+        raise StackError(f"{path.name}: env.develop must name the package(s) being developed")
+    if not (REPO / stack.env_path / "spack.yaml").is_file():
+        raise StackError(f"{path.name}: no spack.yaml in {stack.env_path}")
+    return stack
+
+
+def build_args(
+    stack: Stack,
+    layer: str,
+    *,
+    base_digest: str = "",
+    install_args: str = f"--concurrent-packages {DEFAULT_CONCURRENT_PACKAGES}",
+) -> dict[str, str]:
+    """The --build-arg values of one layer (see the ARGs in its Containerfile)."""
+    args = {"BASE_IMAGE": stack.base_of(layer)}
+    if layer == "spack":
+        args |= {
+            "BASE_DIGEST": base_digest,
+            "SPACK_REF": stack.spack_ref,
+            "SPACK_PACKAGES_REF": stack.packages_ref,
+            "SPACK_TARGET": stack.target,
+        }
+    elif layer == "env":
+        args |= {
+            "ENV_DIR": stack.env_path,
+            "DEVELOP_SPECS": " ".join(stack.develop),
+            "SPACK_INSTALL_ARGS": install_args,
+        }
+    return args
+
+
+# --------------------------------------------------------------------------- engines
+
+
+def detect_engine(requested: str | None) -> str:
+    requested = requested or os.environ.get("STACK_ENGINE")
+    if requested:
+        if requested not in ("podman", "docker"):
+            raise StackError(f"unsupported container engine '{requested}' (podman or docker)")
+        if not shutil.which(requested):
+            raise StackError(f"container engine '{requested}' not found")
+        return requested
+    for name in ("podman", "docker"):
+        if shutil.which(name):
+            return name
+    raise StackError("neither podman nor docker was found")
+
+
+def repository_of(image: str) -> str:
+    """docker.io/library/ubuntu:latest -> docker.io/library/ubuntu (keeps registry ports)."""
+    name = image.split("@", 1)[0]
+    head, _, last = name.rpartition("/")
+    if ":" in last:
+        last = last.split(":", 1)[0]
+    return f"{head}/{last}" if head else last
+
+
+def build_command(engine: str, stack: Stack, layer: str, args: dict[str, str], no_cache: bool = False) -> list[str]:
+    cmd = [engine, "build", "-f", stack.containerfile(layer), "-t", stack.image(layer)]
+    for key, value in args.items():
+        cmd += ["--build-arg", f"{key}={value}"]
+    if no_cache:
+        cmd.append("--no-cache")
+    return cmd + ["."]
+
+
+def run_prefix(engine: str, *, interactive: bool = False) -> list[str]:
+    """`<engine> run` with the user mapping that keeps bind mounts usable.
+
+    Rootless Podman maps the host user onto the image's dev account (UID 1000),
+    so files written to a bind-mounted checkout belong to the host user. Docker
+    keeps host UIDs, which matches when the host user is UID 1000. SELinux
+    labelling is disabled for the container rather than relabelling the
+    checkout (`:z`).
+    """
+    cmd = [engine, "run", "--rm", "--security-opt", "label=disable"]
+    if interactive:
+        cmd.append("-it")
+    if engine == "podman":
+        cmd.append(f"--userns=keep-id:uid={DEV_UID},gid={DEV_GID}")
+    return cmd
+
+
+def show(cmd: list[str]) -> None:
+    print("+ " + shlex.join(cmd), flush=True)
+
+
+def run(cmd: list[str], *, dry_run: bool = False, check: bool = True, env: dict | None = None) -> int:
+    show(cmd)
+    if dry_run:
+        return 0
+    result = subprocess.run(cmd, cwd=REPO, env=env)
+    if check and result.returncode != 0:
+        raise StackError(f"command failed with exit code {result.returncode}")
+    return result.returncode
+
+
+def capture(cmd: list[str]) -> str:
+    result = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise StackError(f"{shlex.join(cmd)} failed:\n{result.stderr.strip()}")
+    return result.stdout
+
+
+def image_exists(engine: str, image: str) -> bool:
+    return subprocess.run([engine, "image", "inspect", image], capture_output=True).returncode == 0
+
+
+def image_digest(engine: str, image: str) -> str:
+    """The registry digest of a pulled image (sha256:...), or '' if unknown."""
+    try:
+        digests = json.loads(capture([engine, "image", "inspect", "--format", "{{json .RepoDigests}}", image]))
+    except (StackError, json.JSONDecodeError):
+        return ""
+    return digests[0].split("@", 1)[1] if digests else ""
+
+
+def require_images(engine: str, stack: Stack, layers: list[str]) -> None:
+    missing = [stack.image(layer) for layer in layers if not image_exists(engine, stack.image(layer))]
+    if missing:
+        raise StackError(f"missing image(s): {', '.join(missing)}; run ./stack build {stack.name}")
+
+
+# --------------------------------------------------------------------------- commands
+
+
+def cmd_list(args) -> None:
+    engine = None
+    try:
+        engine = detect_engine(args.engine)
+    except StackError:
+        pass
+    for path in sorted(STACKS_DIR.glob("*.toml")):
+        try:
+            stack = load_stack(str(path), args.image_repo)
+        except StackError as err:
+            print(f"{path.stem}: {err}")
+            continue
+        built = [layer for layer in stack.layers if engine and image_exists(engine, stack.image(layer))]
+        print(f"{stack.name}\n    {stack.description}\n    layers: {' -> '.join(stack.layers)}"
+              f"\n    built:  {', '.join(built) or '-'}")
+
+
+def cmd_build(args) -> None:
+    engine = detect_engine(args.engine)
+    stack = load_stack(args.stack, args.image_repo)
+    layers = stack.layers if args.layers == "all" else tuple(args.layers.split(","))
+    unknown = [layer for layer in layers if layer not in stack.layers]
+    if unknown:
+        raise StackError(f"unknown layer(s) {', '.join(unknown)}; this stack has: {', '.join(stack.layers)}")
+    layers = [layer for layer in stack.layers if layer in layers]  # always bottom to top
+
+    install_args = f"--concurrent-packages {args.concurrent_packages}"
+    if args.jobs:
+        install_args += f" --jobs {args.jobs}"
+
+    base_digest = ""
+    if "spack" in layers:
+        if args.pull or not image_exists(engine, stack.base_image):
+            run([engine, "pull", stack.base_image], dry_run=args.dry_run)
+        base_digest = image_digest(engine, stack.base_image)
+        print(f"base image {stack.base_image} = {base_digest or '(digest unknown)'}")
+
+    env = dict(os.environ, DOCKER_BUILDKIT="1") if engine == "docker" else None
+    log = BUILD_DIR / stack.name / "timings.jsonl"
+    timings = []
+    try:
+        for layer in layers:
+            print(f"\n=== {stack.name}: {layer} layer -> {stack.image(layer)}", flush=True)
+            cmd = build_command(
+                engine, stack, layer,
+                build_args(stack, layer, base_digest=base_digest, install_args=install_args),
+                no_cache=args.no_cache,
+            )
+            start = time.monotonic()
+            ok = False
+            try:
+                run(cmd, dry_run=args.dry_run, env=env)
+                ok = True
+            finally:
+                timings.append((layer, time.monotonic() - start, ok))
+                if not args.dry_run:  # record each layer as it finishes, failures included
+                    log.parent.mkdir(parents=True, exist_ok=True)
+                    with log.open("a") as f:
+                        f.write(json.dumps({
+                            "time": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+                            "stack": stack.name, "layer": layer, "seconds": round(timings[-1][1], 1),
+                            "ok": ok, "engine": engine, "no_cache": args.no_cache,
+                            "install_args": install_args, "base_digest": base_digest,
+                        }) + "\n")
+    finally:
+        if timings and not args.dry_run:
+            print(f"\n=== {stack.name}: build times (appended to {log.relative_to(REPO)})")
+            for layer, seconds, ok in timings:
+                print(f"    {layer:8s} {seconds:8.1f} s{'' if ok else '  FAILED'}")
+
+
+def cmd_shell(args) -> int:
+    engine = detect_engine(args.engine)
+    stack = load_stack(args.stack, args.image_repo)
+    require_images(engine, stack, [args.layer])
+    workspace = Path(args.workspace).resolve()
+    if engine == "docker" and os.getuid() != DEV_UID:
+        print(f"note: your UID is {os.getuid()}, the image's dev user is {DEV_UID}: "
+              "files it writes to the workspace will belong to UID 1000", file=sys.stderr)
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    cmd = run_prefix(engine, interactive=sys.stdin.isatty()) + [
+        "-v", f"{workspace}:/workspace", stack.image(args.layer), *command]
+    return run(cmd, check=False)
+
+
+def cmd_test(args) -> None:
+    engine = detect_engine(args.engine)
+    stack = load_stack(args.stack, args.image_repo)
+    require_images(engine, stack, ["dev", "app"])
+    failures = []
+
+    def step(name: str, ok: bool) -> None:
+        print(f"--- {'PASS' if ok else 'FAIL'}: {name}\n", flush=True)
+        if not ok:
+            failures.append(name)
+
+    # 1. Inside the dev image: the environment, the CMake path and the Spack path.
+    print("=== dev image: environment, turnkey CMake build, spack develop build")
+    code = run(run_prefix(engine) + ["-v", f"{REPO}:/src:ro", stack.image("dev"),
+                                     "python3", "/src/containers/scripts/selftest.py"], check=False)
+    step("dev image self-test (containers/scripts/selftest.py)", code == 0)
+
+    # 2. Files written to a bind mount belong to the host user.
+    with tempfile.TemporaryDirectory(prefix="stack-owner-") as tmp:
+        run(run_prefix(engine) + ["-v", f"{tmp}:/workspace", stack.image("dev"),
+                                  "touch", "/workspace/owner-check"], check=False)
+        marker = Path(tmp, "owner-check")
+        expected = os.getuid() if engine == "podman" else DEV_UID
+        owner = marker.stat().st_uid if marker.exists() else None
+        print(f"owner of a file written in the container: {owner} (expected {expected})")
+        step("bind-mount file ownership", owner == expected)
+
+    # 3. The app image runs our package.
+    print("=== app image: mpiexec -n 2 stack_demo")
+    cmd = [engine, "run", "--rm", stack.image("app"), "mpiexec", "-n", "2", "stack_demo"]
+    show(cmd)
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    print(result.stdout + result.stderr)
+    step("app image runs stack_demo on 2 ranks", result.returncode == 0 and "[conserved]" in result.stdout)
+
+    if failures:
+        raise StackError(f"{len(failures)} check(s) failed: " + "; ".join(failures))
+    print("all checks passed")
+
+
+def cmd_lock(args) -> None:
+    """Record what a build resolved to, for reproducing it later."""
+    engine = detect_engine(args.engine)
+    stack = load_stack(args.stack, args.image_repo)
+    require_images(engine, stack, ["env"])
+    out = BUILD_DIR / stack.name
+    out.mkdir(parents=True, exist_ok=True)
+
+    image = stack.image("env")
+    lockfile = capture([engine, "run", "--rm", image, "cat", "/opt/spack-environment/spack.lock"])
+    info = capture([engine, "run", "--rm", image, "cat", "/opt/stack/info"])
+    (out / "spack.lock").write_text(lockfile)
+    (out / "info.toml").write_text(info)
+
+    provenance = tomllib.loads(info)
+    spack = provenance.get("spack", {})
+    repository = repository_of(spack.get("base_image", stack.base_image))
+    images = {}
+    for layer in stack.layers:
+        if image_exists(engine, stack.image(layer)):
+            inspect = [engine, "image", "inspect", "--format", "{{.Id}}", stack.image(layer)]
+            images[stack.image(layer)] = capture(inspect).strip()
+    summary = {
+        "stack": stack.name,
+        "recorded": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "base_image": spack.get("base_image"),
+        "base_image_pinned": f"{repository}@{spack['base_digest']}" if spack.get("base_digest") else None,
+        "spack": f"{spack.get('spack_ref')} ({spack.get('spack_commit')})",
+        "spack_packages": f"{spack.get('packages_ref')} ({spack.get('packages_commit')})",
+        "compiler": provenance.get("compiler", {}).get("spec"),
+        "images": images,
+    }
+    (out / "stack.lock.json").write_text(json.dumps(summary, indent=2) + "\n")
+    for name in ("spack.lock", "info.toml", "stack.lock.json"):
+        print(f"wrote {(out / name).relative_to(REPO)}")
+    print(f"\nTo rebuild exactly this environment, copy spack.lock next to {stack.env_path}/spack.yaml;\n"
+          f"to pin the base image, set spack.base_image = \"{summary['base_image_pinned']}\".")
+
+
+# --------------------------------------------------------------------------- main
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="stack", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--engine", choices=["podman", "docker"],
+                   help="container engine (default: $STACK_ENGINE, else podman if found, else docker)")
+    p.add_argument("--image-repo", help=f"image name prefix (default: {DEFAULT_IMAGE_REPO}, or $STACK_IMAGE_REPO)")
+    sub = p.add_subparsers(dest="command_name", required=True)
+
+    sub.add_parser("list", help="list the stack definitions and their built images").set_defaults(func=cmd_list)
+
+    b = sub.add_parser("build", help="build a stack's images, bottom to top")
+    b.add_argument("stack")
+    b.add_argument("--layers", default="all", help="comma-separated layers to (re)build (default: all)")
+    b.add_argument("--pull", action="store_true", help="pull the base image even if it is present")
+    b.add_argument("--no-cache", action="store_true",
+                   help="ignore the layer cache (the Spack build cache is still used)")
+    b.add_argument("--jobs", type=int, help="parallel build jobs (spack install --jobs; default: Spack's)")
+    b.add_argument("--concurrent-packages", type=int, default=DEFAULT_CONCURRENT_PACKAGES,
+                   help=f"packages built at once (default: {DEFAULT_CONCURRENT_PACKAGES})")
+    b.add_argument("--dry-run", action="store_true", help="print the commands only")
+    b.set_defaults(func=cmd_build)
+
+    s = sub.add_parser("shell", help="start a container with a checkout mounted at /workspace")
+    s.add_argument("stack")
+    s.add_argument("--layer", default="dev", help="image to start (default: dev)")
+    s.add_argument("--workspace", default=str(REPO), help="directory to mount at /workspace (default: this repository)")
+    s.add_argument("command", nargs=argparse.REMAINDER, help="command to run instead of a shell (after --)")
+    s.set_defaults(func=cmd_shell)
+
+    t = sub.add_parser("test", help="check the dev and app images")
+    t.add_argument("stack")
+    t.set_defaults(func=cmd_test)
+
+    lk = sub.add_parser("lock", help="save spack.lock and provenance to build/<stack>/")
+    lk.add_argument("stack")
+    lk.set_defaults(func=cmd_lock)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        return args.func(args) or 0
+    except StackError as err:
+        print(f"stack: error: {err}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

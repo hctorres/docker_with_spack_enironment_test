@@ -1,0 +1,6 @@
+# Site-scope Spack configuration, copied to $SPACK_ROOT/etc/spack/site/ by
+# containers/spack.Containerfile. It applies to every user of the image.
+config:
+  # Installed software lives outside Spack's own source tree.
+  install_tree:
+    root: /opt/software

@@ -1,0 +1,22 @@
+# The "ground-up" stack: a generic Ubuntu image, Spack installed into it, Spack
+# builds GCC (a spec group in the environment), then builds everything else
+# with that GCC. Build with:  ./stack build ubuntu-latest-gcc16-groups
+name = "ubuntu-latest-gcc16-groups"
+description = "Generic Ubuntu; Spack builds GCC 16 (spec group), then everything else"
+
+[spack]
+# A moving tag, fine for exploring: each build records the digest it resolved
+# to (/opt/stack/info in the images, build/<name>/ after `./stack lock`).
+base_image = "docker.io/library/ubuntu:latest"
+ref = "v1.2.2"                 # Spack release
+packages_ref = "v2026.06.0"    # spack-packages tag (the package recipes)
+target = "x86_64"              # generic CPU target: the images run on any x86-64 machine
+
+[compiler]
+# none: no compiler layer; the environment's `compiler` spec group builds GCC.
+source = "none"
+
+[env]
+path = "environments/stack-demo-groups"
+# Packages developed in the container: the images get their dependencies only.
+develop = ["stack-demo"]

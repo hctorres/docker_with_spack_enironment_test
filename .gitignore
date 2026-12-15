@@ -1,0 +1,10 @@
+# Build outputs, logs and `./stack lock` records
+build/
+app/build*/
+# Spack: environment state and `spack develop` build artifacts in the checkout
+.spack-env/
+spack-build-*
+spack-configure-args.txt
+# ccache directory used by the dev image (CCACHE_DIR=/workspace/.ccache)
+.ccache/
+__pycache__/

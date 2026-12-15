@@ -1,0 +1,10 @@
+mirrors:
+  # Each package built from source is pushed here as soon as it is installed
+  # (autopush). Later image builds install it from this binary cache instead of
+  # compiling it again, e.g. after a cosmetic change to spack.yaml.
+  stack-build-cache:
+    url: file:///var/cache/spack/binaries
+    binary: true
+    source: false
+    signed: false
+    autopush: true

@@ -1,0 +1,26 @@
+// VS Code Dev Container on the dev image, for Docker. Build the image first:
+//   STACK_ENGINE=docker ./stack build ubuntu-latest-gcc16-groups
+{
+  "name": "stack-demo: ubuntu-latest-gcc16-groups (docker)",
+  "image": "localhost/spack-stacks/ubuntu-latest-gcc16-groups:dev",
+
+  // The checkout is the package's develop path inside the image.
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+
+  // The image's dev account is UID 1000. On Linux, VS Code changes it to your
+  // UID if they differ; then building in /workspace works, but installing
+  // into the image's Spack store (spack install) needs UID 1000.
+  "containerUser": "dev",
+  "remoteUser": "dev",
+
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-vscode.cmake-tools", "ms-vscode.cpptools"],
+      "settings": {
+        "cmake.sourceDirectory": "${workspaceFolder}/app",
+        "cmake.buildDirectory": "${workspaceFolder}/build/vscode"
+      }
+    }
+  }
+}

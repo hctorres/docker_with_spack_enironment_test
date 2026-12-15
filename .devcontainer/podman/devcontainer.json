@@ -1,0 +1,29 @@
+// VS Code Dev Container on the dev image, for Podman (rootless). Build the image
+// first:  ./stack build ubuntu-latest-gcc16-groups
+// and set the VS Code setting  "dev.containers.dockerPath": "podman".
+{
+  "name": "stack-demo: ubuntu-latest-gcc16-groups (podman)",
+  "image": "localhost/spack-stacks/ubuntu-latest-gcc16-groups:dev",
+
+  // The checkout is the package's develop path inside the image.
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+
+  // Map your host user onto the image's dev account (UID 1000), so files in
+  // the checkout keep your ownership; disable SELinux labelling of the mount
+  // instead of relabelling your checkout.
+  "runArgs": ["--userns=keep-id:uid=1000,gid=1000", "--security-opt", "label=disable"],
+  "containerUser": "dev",
+  "remoteUser": "dev",
+  "updateRemoteUserUID": false,
+
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-vscode.cmake-tools", "ms-vscode.cpptools"],
+      "settings": {
+        "cmake.sourceDirectory": "${workspaceFolder}/app",
+        "cmake.buildDirectory": "${workspaceFolder}/build/vscode"
+      }
+    }
+  }
+}
