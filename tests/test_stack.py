@@ -32,7 +32,7 @@ MINIMAL = """
     [spack]
     base_image = "docker.io/library/ubuntu:latest"
     ref = "v1.2.2"
-    packages_ref = "v2026.06.0"
+    packages_ref = "v2026.10.1"
     [compiler]
     source = "none"
     [env]
@@ -46,7 +46,7 @@ class LoadStack(unittest.TestCase):
         s = stack.load_stack(PHASE1, image_repo="localhost/test")
         self.assertEqual(s.name, PHASE1)
         self.assertEqual(s.base_image, "docker.io/library/ubuntu:latest")
-        self.assertEqual((s.spack_ref, s.packages_ref, s.target), ("v1.2.2", "v2026.06.0", "x86_64"))
+        self.assertEqual((s.spack_ref, s.packages_ref, s.target), ("v1.2.2", "v2026.10.1", "x86_64"))
         self.assertEqual(s.develop, ("stack-demo",))
         self.assertEqual(s.image("dev"), f"localhost/test/{PHASE1}:dev")
 
@@ -98,7 +98,7 @@ class Layers(unittest.TestCase):
             "BASE_IMAGE": "docker.io/library/ubuntu:latest",
             "BASE_DIGEST": "sha256:abc",
             "SPACK_REF": "v1.2.2",
-            "SPACK_PACKAGES_REF": "v2026.06.0",
+            "SPACK_PACKAGES_REF": "v2026.10.1",
             "SPACK_TARGET": "x86_64",
         })
         env_args = stack.build_args(self.s, "env")

@@ -64,7 +64,7 @@ Podman, set `"dev.containers.dockerPath": "podman"` in your VS Code settings.
 ```sh
 podman build -f containers/spack.Containerfile -t localhost/spack-stacks/ubuntu-latest-gcc16-groups:spack \
   --build-arg BASE_IMAGE=docker.io/library/ubuntu:latest --build-arg SPACK_REF=v1.2.2 \
-  --build-arg SPACK_PACKAGES_REF=v2026.06.0 --build-arg SPACK_TARGET=x86_64 .
+  --build-arg SPACK_PACKAGES_REF=v2026.10.1 --build-arg SPACK_TARGET=x86_64 .
 podman build -f containers/env.Containerfile -t localhost/spack-stacks/ubuntu-latest-gcc16-groups:env \
   --build-arg BASE_IMAGE=localhost/spack-stacks/ubuntu-latest-gcc16-groups:spack \
   --build-arg ENV_DIR=environments/stack-demo-groups --build-arg DEVELOP_SPECS=stack-demo .
@@ -109,8 +109,11 @@ tests/                      unit tests for the driver: python3 -m unittest disco
 ```
 
 Builds keep a Spack build cache (sources and binaries) in a cache mount outside
-the images. Rebuilding a layer after a change installs the packages built
-before from binaries, instead of compiling them again.
+the images. Rebuilding the env layer after a change installs the packages built
+before from binaries, instead of compiling them again. A new recipes tag
+(`packages_ref`) changes nearly every package hash, so it means a near-full
+rebuild. The app layer never uses the cache: it always builds `stack-demo` from
+your source.
 
 See [`docs/findings.md`](docs/findings.md) for what we learned building this
 (Spack 1.2.2 behaviour that matters for containers).

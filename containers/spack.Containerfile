@@ -54,7 +54,7 @@ RUN git init --quiet ${SPACK_ROOT} \
 #     /opt/spack-bootstrap and the package recipes in /opt/spack-packages. Here we
 #     pin the recipes to a tag, build for a generic CPU target, register the OS
 #     compiler (Spack uses it to build the stack's own GCC) and fetch the solver.
-ARG SPACK_PACKAGES_REF=v2026.06.0
+ARG SPACK_PACKAGES_REF=v2026.10.1
 ARG SPACK_TARGET=x86_64
 COPY --chown=dev:dev containers/config/site/ ${SPACK_ROOT}/etc/spack/site/
 RUN spack repo update --scope site --tag ${SPACK_PACKAGES_REF} builtin \
