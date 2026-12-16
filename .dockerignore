@@ -10,3 +10,6 @@ app/build*/
 **/.spack-env/
 **/spack-build-*
 **/__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/

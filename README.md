@@ -124,7 +124,9 @@ environments/               Spack environments (spack.yaml)
 spack-repo/                 Spack package repository with the stack-demo recipe
 app/                        the software being developed (CMake)
 docs/                       design notes and findings
-tests/                      unit tests for the driver: python3 -m unittest discover -s tests
+tests/                      tests for the driver (pytest; see "Developing this repository")
+pyproject.toml, uv.lock     Python tools for working on the repository, managed by uv
+.github/workflows/          CI: lint, type check and tests on every push
 ```
 
 Builds keep a Spack build cache (sources and binaries) in a cache mount outside
@@ -136,3 +138,34 @@ your source.
 
 See [`docs/findings.md`](docs/findings.md) for what we learned building this
 (Spack 1.2.2 behaviour that matters for containers).
+
+## Developing this repository
+
+Using the containers needs only `python3` (3.11+) and podman or docker: `./stack`
+uses the standard library only. Working on the repository also needs a few
+Python tools (pytest, ruff, ty). [uv](https://docs.astral.sh/uv/) installs them
+into `.venv/` at the versions locked in `uv.lock`, the same on every machine.
+
+Install uv once per machine:
+- Fedora: `sudo dnf install uv`;
+- elsewhere: see [uv's installation guide](https://docs.astral.sh/uv/getting-started/installation/);
+- GitHub Actions: `astral-sh/setup-uv`, as in `.github/workflows/tests.yml`.
+
+Then, from the repository root:
+
+```sh
+uv run pytest                  # fast tests, a few seconds; no container engine needed
+uv run pytest -m integration   # ./stack with podman and the built images
+uv run ruff check              # lint
+uv run ty check                # type check, against Python 3.11
+```
+
+The first `uv run` creates `.venv/` and installs the tools. CI runs all of these
+except the integration tests on every push, on Python 3.11 and 3.15.
+
+To add a tool, `uv add --dev NAME`; to move every tool to its newest version,
+`uv lock --upgrade`. Commit `pyproject.toml` and `uv.lock` together.
+
+To test another Python version without touching `.venv/`, run
+`uv run --isolated --python 3.11 pytest`. Fedora's uv never downloads a Python
+by itself, so install that version first with `uv python install 3.11`.

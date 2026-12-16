@@ -109,6 +109,12 @@ def load_stack(name_or_path: str, image_repo: str | None = None) -> Stack:
             node = node[part]
         return node
 
+    develop = get("env.develop", [])
+    if isinstance(develop, str):  # a single package
+        develop = [develop]
+    if not develop or not all(isinstance(name, str) and name for name in develop):
+        raise StackError(f"{path.name}: env.develop must name the package(s) being developed")
+
     stack = Stack(
         name=get("name"),
         description=get("description", ""),
@@ -118,7 +124,7 @@ def load_stack(name_or_path: str, image_repo: str | None = None) -> Stack:
         target=get("spack.target", "x86_64"),
         compiler_source=get("compiler.source"),
         env_path=get("env.path"),
-        develop=tuple(get("env.develop", [])),
+        develop=tuple(develop),
         image_repo=image_repo or os.environ.get("STACK_IMAGE_REPO") or get("image_repo", DEFAULT_IMAGE_REPO),
     )
     if stack.compiler_source not in COMPILER_SOURCES:
@@ -126,8 +132,6 @@ def load_stack(name_or_path: str, image_repo: str | None = None) -> Stack:
             f"{path.name}: compiler.source = '{stack.compiler_source}' is not supported yet "
             f"(supported: {', '.join(COMPILER_SOURCES)})"
         )
-    if not stack.develop:
-        raise StackError(f"{path.name}: env.develop must name the package(s) being developed")
     if not (REPO / stack.env_path / "spack.yaml").is_file():
         raise StackError(f"{path.name}: no spack.yaml in {stack.env_path}")
     return stack
@@ -214,6 +218,11 @@ def show(cmd: list[str]) -> None:
     print("+ " + shlex.join(cmd), flush=True)
 
 
+def shown(path: Path) -> Path:
+    """A path for messages: relative to the repository when it is inside it."""
+    return path.relative_to(REPO) if path.is_relative_to(REPO) else path
+
+
 def run(cmd: list[str], *, dry_run: bool = False, check: bool = True, env: dict | None = None) -> int:
     show(cmd)
     if dry_run:
@@ -273,7 +282,7 @@ def cmd_list(args) -> None:
 def cmd_build(args) -> None:
     engine = detect_engine(args.engine)
     stack = load_stack(args.stack, args.image_repo)
-    layers = stack.layers if args.layers == "all" else tuple(args.layers.split(","))
+    layers = stack.layers if args.layers == "all" else tuple(layer.strip() for layer in args.layers.split(","))
     unknown = [layer for layer in layers if layer not in stack.layers]
     if unknown:
         raise StackError(f"unknown layer(s) {', '.join(unknown)}; this stack has: {', '.join(stack.layers)}")
@@ -319,7 +328,7 @@ def cmd_build(args) -> None:
                         }) + "\n")
     finally:
         if timings and not args.dry_run:
-            print(f"\n=== {stack.name}: build times (appended to {log.relative_to(REPO)})")
+            print(f"\n=== {stack.name}: build times (appended to {shown(log)})")
             for layer, seconds, ok in timings:
                 print(f"    {layer:8s} {seconds:8.1f} s{'' if ok else '  FAILED'}")
 
@@ -332,9 +341,8 @@ def cmd_shell(args) -> int:
     if engine == "docker" and os.getuid() != DEV_UID:
         print(f"note: your UID is {os.getuid()}, the image's dev user is {DEV_UID}: "
               "files it writes to the workspace will belong to UID 1000", file=sys.stderr)
-    command = args.command[1:] if args.command[:1] == ["--"] else args.command
     cmd = run_prefix(engine, interactive=sys.stdin.isatty()) + [
-        "-v", f"{workspace}:/workspace", stack.image(args.layer), *command]
+        "-v", f"{workspace}:/workspace", stack.image(args.layer), *args.command]
     return run(cmd, check=False)
 
 
@@ -412,9 +420,12 @@ def cmd_lock(args) -> None:
     }
     (out / "stack.lock.json").write_text(json.dumps(summary, indent=2) + "\n")
     for name in ("spack.lock", "info.toml", "stack.lock.json"):
-        print(f"wrote {(out / name).relative_to(REPO)}")
-    print(f"\nTo rebuild exactly this environment, copy spack.lock next to {stack.env_path}/spack.yaml;\n"
-          f"to pin the base image, set spack.base_image = \"{summary['base_image_pinned']}\".")
+        print(f"wrote {shown(out / name)}")
+    print(f"\nTo rebuild exactly this environment, copy spack.lock next to {stack.env_path}/spack.yaml.")
+    if summary["base_image_pinned"]:
+        print(f"To pin the base image, set spack.base_image = \"{summary['base_image_pinned']}\".")
+    else:
+        print("The base image's digest is unknown (a locally built base?), so it cannot be pinned.")
 
 
 # --------------------------------------------------------------------------- main
@@ -442,11 +453,12 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--dry-run", action="store_true", help="print the commands only")
     b.set_defaults(func=cmd_build)
 
-    s = sub.add_parser("shell", help="start a container with a checkout mounted at /workspace")
+    s = sub.add_parser("shell", help="start a container with a checkout mounted at /workspace",
+                       usage="%(prog)s STACK [--layer LAYER] [--workspace DIR] [-- COMMAND ...]",
+                       epilog="A command after -- runs instead of an interactive shell.")
     s.add_argument("stack")
     s.add_argument("--layer", default="dev", help="image to start (default: dev)")
     s.add_argument("--workspace", default=str(REPO), help="directory to mount at /workspace (default: this repository)")
-    s.add_argument("command", nargs=argparse.REMAINDER, help="command to run instead of a shell (after --)")
     s.set_defaults(func=cmd_shell)
 
     t = sub.add_parser("test", help="check the dev and app images")
@@ -460,7 +472,18 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parser().parse_args(argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Split off `-- COMMAND ...` before argparse: a trailing positional for it
+    # would also swallow options given after the stack name.
+    command: list[str] = []
+    if "--" in argv:
+        split = argv.index("--")
+        argv, command = argv[:split], argv[split + 1:]
+    p = parser()
+    args = p.parse_args(argv)
+    if command and args.command_name != "shell":
+        p.error("only `stack shell` takes a command after --")
+    args.command = command
     try:
         return args.func(args) or 0
     except StackError as err:

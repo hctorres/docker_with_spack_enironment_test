@@ -1,0 +1,50 @@
+# Development tools for this repository, managed by uv (https://docs.astral.sh/uv/).
+# ./stack itself uses the standard library only: running it needs python3 >= 3.11
+# and podman or docker, none of what is listed here.
+[project]
+name = "spack-stacks"
+version = "0.1.0"
+description = "Layered Spack development containers (paper demonstrator)"
+requires-python = ">=3.11" # what ./stack needs (tomllib)
+dependencies = []          # ./stack uses the standard library only
+
+[tool.uv]
+package = false # nothing to build or install: the project is a script
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Integration tests need podman and the built images; run them with `-m integration`.
+addopts = ["--strict-markers", "-m", "not integration"]
+markers = ["integration: needs podman and the built images (run with -m integration)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-include = ["stack"] # the driver has no .py suffix
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# These run inside the images on whatever python3 the base image has, so they
+# stay compatible with old Pythons (3.6+) instead of using newer syntax.
+"containers/scripts/*" = ["UP"]
+# Spack recipes follow Spack's conventions: `from spack.package import *` is the
+# documented recipe API, and the import order is what `spack create` writes.
+"spack-repo/**" = ["F403", "F405", "I001"]
+
+[tool.ty.src]
+include = ["stack", "tests", "containers/scripts"]
+
+[[tool.ty.overrides]]
+# Runs under `spack python`: Spack's own modules exist only inside the images.
+include = ["containers/scripts/stack_compiler.py"]
+[tool.ty.overrides.rules]
+import-not-found = "ignore"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]

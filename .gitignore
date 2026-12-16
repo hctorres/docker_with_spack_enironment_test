@@ -8,3 +8,7 @@ spack-configure-args.txt
 # ccache directory used by the dev image (CCACHE_DIR=/workspace/.ccache)
 .ccache/
 __pycache__/
+# Python dev tools (uv, pytest, ruff, ty)
+.venv/
+.pytest_cache/
+.ruff_cache/
