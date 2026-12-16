@@ -29,6 +29,11 @@ def test_phase1_stack(stack):
     assert s.image("dev") == f"localhost/spack-stacks/{PHASE1}:dev"
 
 
+def test_default_stack(stack):
+    # A stack in stacks/, whose images carry its name.
+    assert stack.load_stack(stack.DEFAULT_STACK).name == stack.DEFAULT_STACK
+
+
 def test_defaults(stack, stack_file):
     s = stack.load_stack(stack_file(drop=('description = "a test stack"',)))
     assert s.description == ""

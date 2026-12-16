@@ -3,7 +3,7 @@
 import re
 import shlex
 
-from tests.support import PHASE1, REPO
+from tests.support import REPO
 
 # Build args the README may leave out: provenance and tuning, not needed to build.
 OPTIONAL_ARGS = {"BASE_DIGEST", "SPACK_INSTALL_ARGS"}
@@ -34,7 +34,7 @@ def parse(cmd: list[str]) -> tuple[dict[str, str], dict[str, str], list[str]]:
 
 
 def test_readme_build_commands_match_the_driver(stack, built, capsys):
-    assert stack.main(["build", PHASE1, "--dry-run"]) == 0
+    assert stack.main(["build", "--dry-run"]) == 0  # as the README runs it, with the default stack
     printed = capsys.readouterr().out.splitlines()
     driver = [shlex.split(line[2:]) for line in printed if line.startswith("+ ") and " build " in line]
     readme = readme_build_commands()

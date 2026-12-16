@@ -240,6 +240,22 @@ def test_lock_needs_the_env_image(stack, fake_engine, capsys):
     assert f"missing image(s): {IMAGE}:env" in capsys.readouterr().err
 
 
+# --------------------------------------------------------------------------- default stack
+
+
+@pytest.mark.parametrize("command", ["build", "shell", "test", "lock"])
+def test_commands_without_a_stack_use_the_default(stack, built, command):
+    assert stack.DEFAULT_STACK == PHASE1  # the stack whose images `built` has
+    assert stack.main([command]) == 0
+    images = {word for cmd in built.calls for word in cmd if word.startswith("localhost/spack-stacks/")}
+    assert images and all(image.startswith(f"{IMAGE}:") for image in images), images
+
+
+def test_shell_options_and_command_without_a_stack(stack, built, tmp_path):
+    assert stack.main(["shell", "--layer", "app", "--workspace", str(tmp_path), "--", "cmake", "--version"]) == 0
+    assert built.commands("run")[0][-5:] == ["-v", f"{tmp_path}:/workspace", f"{IMAGE}:app", "cmake", "--version"]
+
+
 # --------------------------------------------------------------------------- list and errors
 
 

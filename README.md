@@ -28,13 +28,16 @@ package itself.
 Needs Podman (or Docker with BuildKit) and Python 3.11+.
 
 ```console
-$ ./stack build ubuntu-latest-gcc16-groups   # ~1 h the first time (16 cores), minutes from the build cache
-$ ./stack shell ubuntu-latest-gcc16-groups   # this checkout mounted at /workspace
+$ ./stack build    # ~1 h the first time (16 cores), minutes from the build cache
+$ ./stack shell    # this checkout mounted at /workspace
 dev@container:/workspace$ cmake -S app -B build/cmake && cmake --build build/cmake -j && ctest --test-dir build/cmake
-dev@container:/workspace$ spack install      # or let Spack build the package from /workspace
-$ ./stack test ubuntu-latest-gcc16-groups    # both paths above, plus the app image
-$ ./stack lock ubuntu-latest-gcc16-groups    # save spack.lock and provenance in build/<stack>/
+dev@container:/workspace$ spack install    # or let Spack build the package from /workspace
+$ ./stack test     # both paths above, plus the app image
+$ ./stack lock     # save spack.lock and provenance in build/<stack>/
 ```
+
+These commands use the default stack, `ubuntu-latest-gcc16-groups`. To use
+another stack, name it: `./stack build NAME` (see [Stacks](#stacks)).
 
 In the container, nothing needs activating:
 - `CC`, `CXX` and `FC` point at the compiler that built the stack;
@@ -78,7 +81,7 @@ Podman, set `"dev.containers.dockerPath": "podman"` in your VS Code settings.
 ### Without the driver
 
 `./stack` only chains plain builds and prints every command it runs.
-`./stack build STACK --dry-run` shows them. For this stack they are:
+`./stack build --dry-run` shows them. For the default stack they are:
 
 ```sh
 podman build -f containers/spack.Containerfile -t localhost/spack-stacks/ubuntu-latest-gcc16-groups:spack \
@@ -104,7 +107,10 @@ A stack is a small TOML file in [`stacks/`](stacks/). It names:
 
 | Stack | Base | Compiler | Status |
 |---|---|---|---|
-| `ubuntu-latest-gcc16-groups` | `ubuntu:latest` (26.04) | GCC 16.1.0, built by Spack in a spec group | Phase 1 |
+| `ubuntu-latest-gcc16-groups` | `ubuntu:latest` (26.04) | GCC 16.1.0, built by Spack in a spec group | Phase 1, the default |
+
+Commands that name no stack use the default, set by `DEFAULT_STACK` in
+[`stack`](stack).
 
 Planned:
 - the OS compiler, and a Spack-built compiler in its own layer;

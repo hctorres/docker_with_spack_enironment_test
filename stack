@@ -2,13 +2,15 @@
 """Build, enter and test layered Spack development containers.
 
     ./stack list
-    ./stack build STACK [--layers spack,env,dev,app] [--pull] [--no-cache] [--dry-run]
-    ./stack shell STACK [--layer dev] [--workspace DIR] [-- COMMAND ...]
-    ./stack test  STACK
-    ./stack lock  STACK
+    ./stack build [STACK] [--layers spack,env,dev,app] [--pull] [--no-cache] [--dry-run]
+    ./stack shell [STACK] [--layer dev] [--workspace DIR] [-- COMMAND ...]
+    ./stack test  [STACK]
+    ./stack lock  [STACK]
 
-STACK names a stack definition, stacks/<STACK>.toml (or is a path to one). Each
-layer is a plain Containerfile in containers/, built with `podman build` or
+STACK names a stack definition, stacks/<STACK>.toml, or is a path to one.
+Commands that leave it out use DEFAULT_STACK.
+
+Each layer is a plain Containerfile in containers/, built with `podman build` or
 `docker build`; this script only chains the layers and records what it did.
 Every command it runs is printed, so any step can be repeated by hand.
 
@@ -34,6 +36,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent
 STACKS_DIR = REPO / "stacks"
 BUILD_DIR = REPO / "build"
+DEFAULT_STACK = "ubuntu-latest-gcc16-groups"  # for commands that name no stack
 DEFAULT_IMAGE_REPO = "localhost/spack-stacks"
 LAYERS = ("spack", "compiler", "env", "dev", "app")
 COMPILER_SOURCES = ("none",)  # Phase 2 adds "os" and "spack" (a compiler layer)
@@ -439,10 +442,14 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--image-repo", help=f"image name prefix (default: {DEFAULT_IMAGE_REPO}, or $STACK_IMAGE_REPO)")
     sub = p.add_subparsers(dest="command_name", required=True)
 
+    def stack_argument(command: argparse.ArgumentParser) -> None:
+        command.add_argument("stack", nargs="?", default=DEFAULT_STACK, metavar="STACK",
+                             help=f"stack name, or path to its .toml (default: {DEFAULT_STACK})")
+
     sub.add_parser("list", help="list the stack definitions and their built images").set_defaults(func=cmd_list)
 
     b = sub.add_parser("build", help="build a stack's images, bottom to top")
-    b.add_argument("stack")
+    stack_argument(b)
     b.add_argument("--layers", default="all", help="comma-separated layers to (re)build (default: all)")
     b.add_argument("--pull", action="store_true", help="pull the base image even if it is present")
     b.add_argument("--no-cache", action="store_true",
@@ -454,19 +461,19 @@ def parser() -> argparse.ArgumentParser:
     b.set_defaults(func=cmd_build)
 
     s = sub.add_parser("shell", help="start a container with a checkout mounted at /workspace",
-                       usage="%(prog)s STACK [--layer LAYER] [--workspace DIR] [-- COMMAND ...]",
+                       usage="%(prog)s [STACK] [--layer LAYER] [--workspace DIR] [-- COMMAND ...]",
                        epilog="A command after -- runs instead of an interactive shell.")
-    s.add_argument("stack")
+    stack_argument(s)
     s.add_argument("--layer", default="dev", help="image to start (default: dev)")
     s.add_argument("--workspace", default=str(REPO), help="directory to mount at /workspace (default: this repository)")
     s.set_defaults(func=cmd_shell)
 
     t = sub.add_parser("test", help="check the dev and app images")
-    t.add_argument("stack")
+    stack_argument(t)
     t.set_defaults(func=cmd_test)
 
     lk = sub.add_parser("lock", help="save spack.lock and provenance to build/<stack>/")
-    lk.add_argument("stack")
+    stack_argument(lk)
     lk.set_defaults(func=cmd_lock)
     return p
 
